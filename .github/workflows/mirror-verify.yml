@@ -1,0 +1,70 @@
+name: Standalone mirror contract
+on:
+  push:
+    branches: [codex/verify-v0.2.0]
+  workflow_call:
+    inputs:
+      commit_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  root-action:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate exact reviewed mirror input
+        env:
+          APPROVED: c5e64f78dbd953331989a32c42911c08232a7345
+          RECEIVED: ${{ inputs.commit_sha || 'c5e64f78dbd953331989a32c42911c08232a7345' }}
+        run: |
+          [[ "$RECEIVED" =~ ^[0-9a-f]{40}$ && "$RECEIVED" == "$APPROVED" ]]
+          printf 'EXPECTED_SHA=%s\n' "$RECEIVED" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.EXPECTED_SHA }}
+          path: root-action
+          persist-credentials: false
+      - name: Verify exact action in the consumer checkout
+        run: |
+          test "$(git -C root-action rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -f root-action/action.yml && test ! -e root-action/action.yaml
+      - name: Positive
+        id: positive
+        uses: ./root-action
+        with:
+          paths: .github/cases/pass.js
+          strict: "true"
+      - name: Refusal
+        id: refusal
+        uses: ./root-action
+        continue-on-error: true
+        with:
+          paths: .github/cases/refuse.js
+          strict: "true"
+      - name: Recovery
+        id: recovery
+        uses: ./root-action
+        with:
+          paths: .github/cases/recover.js
+          strict: "true"
+      - name: Check contract outcomes
+        env:
+          POSITIVE: ${{ steps.positive.outcome }}
+          REFUSAL: ${{ steps.refusal.outcome }}
+          RECOVERY: ${{ steps.recovery.outcome }}
+          GOOD_ERRORS: ${{ steps.positive.outputs.error_count }}
+          BAD_ERRORS: ${{ steps.refusal.outputs.error_count }}
+          RECOVERY_ERRORS: ${{ steps.recovery.outputs.error_count }}
+          RECOVERY_INFO: ${{ steps.recovery.outputs.info_count }}
+        run: |
+          test "$POSITIVE/$REFUSAL/$RECOVERY" = success/failure/success
+          test "$GOOD_ERRORS/$RECOVERY_ERRORS" = 0/0
+          [[ "$BAD_ERRORS" =~ ^[1-9][0-9]*$ ]]
+          [[ "$RECOVERY_INFO" =~ ^[1-9][0-9]*$ ]]
